@@ -1,0 +1,35 @@
+# Core Backend
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+pydantic-settings>=2.6.0
+sqlalchemy>=2.0.36
+aiosqlite>=0.20.0
+httpx>=0.27.2
+websockets>=13.1
+python-dotenv>=1.0.1
+
+# AI Providers (configurable)
+anthropic>=0.39.0
+openai>=1.54.0
+
+# Voice & Audio
+numpy>=1.26.4
+sounddevice>=0.5.1
+edge-tts>=6.1.12
+pyttsx3>=2.98
+faster-whisper>=1.0.3
+openwakeword>=0.6.0
+
+# Windows Automation & Monitoring
+psutil>=6.1.0
+watchdog>=5.0.3
+pycaw>=20240210; sys_platform == "win32"
+comtypes>=1.4.8; sys_platform == "win32"
+
+# Desktop UI
+PySide6>=6.8.0
+
+# Testing
+pytest>=8.3.3
+pytest-asyncio>=0.24.0

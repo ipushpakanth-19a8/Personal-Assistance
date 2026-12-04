@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    font-family: "Segoe UI Variable", "Segoe UI", "Inter", sans-serif;
+  }
+  #canvas-wrap {
+    position: relative;
+    width: 100%;
+    height: 100%;
+  }
+  canvas {
+    display: block;
+    width: 100% !important;
+    height: 100% !important;
+  }
+  #brand-overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    user-select: none;
+    transform: translateY(-7%);
+    opacity: 0;
+    transition: opacity 0.9s ease;
+  }
+  .brand-title {
+    color: #EAF6FF;
+    font-size: clamp(18px, 5.0vw, 32px);
+    font-weight: 400;
+    letter-spacing: 0.42em;
+    padding-left: 0.42em;
+    text-shadow: 0 0 16px rgba(56, 189, 248, 0.6), 0 0 32px rgba(37, 99, 235, 0.38);
+    line-height: 1.2;
+  }
+  .brand-sub-wrap {
+    margin-top: 7px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand-line {
+    width: clamp(16px, 2.6vw, 28px);
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(165, 218, 255, 0.78), transparent);
+  }
+  .brand-sub {
+    color: rgba(165, 218, 255, 0.92);
+    font-size: clamp(9px, 1.6vw, 12px);
+    font-weight: 500;
+    letter-spacing: 0.42em;
+    padding-left: 0.42em;
+    text-shadow: 0 0 10px rgba(56, 189, 248, 0.48);
+  }
+</style>
+</head>
+<body>
+<div id="canvas-wrap">
+  <div id="brand-overlay">
+    <div class="brand-title">EDWARD</div>
+    <div class="brand-sub-wrap">
+      <span class="brand-line"></span>
+      <span class="brand-sub">AI CORE</span>
+      <span class="brand-line"></span>
+    </div>
+  </div>
+</div>
+<script src="three.min.js"></script>
+<script>
+(() => {
+  const container = document.getElementById("canvas-wrap");
+  const brandOverlay = document.getElementById("brand-overlay");
+  const scene = new THREE.Scene();
+
+  const getSize = () => ({
+    w: Math.max(1, container.clientWidth),
+    h: Math.max(1, container.clientHeight),
+  });
+  const initSize = getSize();
+
+  // Closer perspective & larger sphere for ~40% larger visual centerpiece
+  const camera = new THREE.PerspectiveCamera(42, initSize.w / initSize.h, 0.1, 100);
+  camera.position.set(0, 0.25, 5.15);
+  camera.lookAt(0, -0.22, 0);
+
+  const renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    alpha: true,
+    powerPreference: "high-performance",
+  });
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+  renderer.setPixelRatio(dpr);
+  renderer.setSize(initSize.w, initSize.h);
+  renderer.setClearColor(0x000000, 0);
+  container.insertBefore(renderer.domElement, container.firstChild);
+
+  // ── Controlled GPU Bloom Post-Processing (with Low-Effects Mode) ──
+  let lowEffectsMode = false;
+  const rtParams = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat };
+  const sceneRT = new THREE.WebGLRenderTarget(Math.floor(initSize.w * dpr), Math.floor(initSize.h * dpr), rtParams);
+  const bloomRT = new THREE.WebGLRenderTarget(Math.max(1, Math.floor(initSize.w * 0.5)), Math.max(1, Math.floor(initSize.h * 0.5)), rtParams);
+
+  const postScene = new THREE.Scene();
+  const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const quadGeo = new THREE.PlaneGeometry(2, 2);
+
+  const blurMat = new THREE.ShaderMaterial({
+    transparent: true,
+    uniforms: {
+      tDiffuse: { value: sceneRT.texture },
+      uTexel: { value: new THREE.Vector2(1 / Math.max(1, initSize.w * 0.5), 1 / Math.max(1, initSize.h * 0.5)) },
+    },
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position, 1.0); }`,
+    fragmentShader: `
+      uniform sampler2D tDiffuse;
+      uniform vec2 uTexel;
+      varying vec2 vUv;
+      void main() {
+        vec4 sum = vec4(0.0);
+        vec2 o1 = uTexel * 1.6;
+        vec2 o2 = uTexel * 3.4;
+        sum += texture2D(tDiffuse, vUv) * 0.24;
+        sum += texture2D(tDiffuse, vUv + vec2(o1.x, 0.0)) * 0.12;
+        sum += texture2D(tDiffuse, vUv - vec2(o1.x, 0.0)) * 0.12;
+        sum += texture2D(tDiffuse, vUv + vec2(0.0, o1.y)) * 0.12;
+        sum += texture2D(tDiffuse, vUv - vec2(0.0, o1.y)) * 0.12;
+        sum += texture2D(tDiffuse, vUv + vec2(o2.x, o2.y)) * 0.07;
+        sum += texture2D(tDiffuse, vUv + vec2(-o2.x, o2.y)) * 0.07;
+        sum += texture2D(tDiffuse, vUv + vec2(o2.x, -o2.y)) * 0.07;
+        sum += texture2D(tDiffuse, vUv - vec2(o2.x, o2.y)) * 0.07;
+        float lum = dot(sum.rgb, vec3(0.2126, 0.7152, 0.0722));
+        float soft = smoothstep(0.16, 0.72, lum);
+        gl_FragColor = vec4(sum.rgb * soft, sum.a * soft);
+      }
+    `,
+  });
+
+  const compositeMat = new THREE.ShaderMaterial({
+    transparent: true,
+    uniforms: {
+      tScene: { value: sceneRT.texture },
+      tBloom: { value: bloomRT.texture },
+      uBloomStrength: { value: 0.46 },
+    },
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position, 1.0); }`,
+    fragmentShader: `
+      uniform sampler2D tScene;
+      uniform sampler2D tBloom;
+      uniform float uBloomStrength;
+      varying vec2 vUv;
+      void main() {
+        vec4 base = texture2D(tScene, vUv);
+        vec4 bloom = texture2D(tBloom, vUv);
+        vec3 col = base.rgb + bloom.rgb * uBloomStrength;
+        float alpha = clamp(max(base.a, bloom.a * uBloomStrength), 0.0, 1.0);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  const postQuad = new THREE.Mesh(quadGeo, blurMat);
+  postScene.add(postQuad);
+
+  const root = new THREE.Group();
+  root.position.y = 0.10;
+  scene.add(root);
+
+  // Smoothly interpolated AI activity state
+  const stateParams = {
+    mode: "idle",
+    targetSpeed: 1.0,
+    currentSpeed: 1.0,
+    targetSmokeSpeed: 1.0,
+    currentSmokeSpeed: 1.0,
+    targetGlow: 1.0,
+    currentGlow: 1.0,
+    targetNetBright: 1.0,
+    currentNetBright: 1.0,
+    audioLevel: 0.0,
+    targetColor: new THREE.Color(0x38bdf8),
+    currentColor: new THREE.Color(0x38bdf8),
+  };
+
+  // One-time startup power-up state (never repeats in idle)
+  let startupTime = 0.0;
+  let startupDone = false;
+  window.triggerPowerUp = function() {
+    startupTime = 0.0;
+    startupDone = false;
+    brandOverlay.style.opacity = "0";
+  };
+
+  window.setLowEffectsMode = function(enabled) {
+    lowEffectsMode = Boolean(enabled);
+    renderer.setPixelRatio(lowEffectsMode ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.75));
+  };
+
+  window.setEdwardState = function(state) {
+    const s = String(state || "idle").toLowerCase();
+    stateParams.mode = s;
+    if (s === "speaking") {
+      stateParams.targetSpeed = 1.55;
+      stateParams.targetSmokeSpeed = 1.65;
+      stateParams.targetGlow = 1.24;
+      stateParams.targetNetBright = 1.25;
+      stateParams.targetColor.setHex(0x60d5ff);
+    } else if (s === "listening" || s === "wake_word_detected") {
+      stateParams.targetSpeed = 1.30;
+      stateParams.targetSmokeSpeed = 1.55;
+      stateParams.targetGlow = 1.18;
+      stateParams.targetNetBright = 1.28;
+      stateParams.targetColor.setHex(0x38bdf8);
+    } else if (s === "thinking" || s === "processing") {
+      stateParams.targetSpeed = 1.85;
+      stateParams.targetSmokeSpeed = 1.80;
+      stateParams.targetGlow = 1.26;
+      stateParams.targetNetBright = 1.45;
+      stateParams.targetColor.setHex(0x4f9cf9);
+    } else if (s === "error") {
+      stateParams.targetSpeed = 1.10;
+      stateParams.targetSmokeSpeed = 1.15;
+      stateParams.targetGlow = 1.12;
+      stateParams.targetNetBright = 1.10;
+      stateParams.targetColor.setHex(0xf87171);
+    } else if (s === "standby") {
+      stateParams.targetSpeed = 0.45;
+      stateParams.targetSmokeSpeed = 0.45;
+      stateParams.targetGlow = 0.65;
+      stateParams.targetNetBright = 0.60;
+      stateParams.targetColor.setHex(0x64748b);
+    } else {
+      stateParams.targetSpeed = 1.0;
+      stateParams.targetSmokeSpeed = 1.0;
+      stateParams.targetGlow = 1.0;
+      stateParams.targetNetBright = 1.0;
+      stateParams.targetColor.setHex(0x38bdf8);
+    }
+  };
+
+  window.setEdwardAudio = function(level) {
+    stateParams.audioLevel = Math.max(0, Math.min(1, Number(level) || 0));
+  };
+
+  const sphereR = 1.72;
+
+  // ── 1. Procedural GLSL Volumetric Holographic Smoke Layers ──
+  const noiseGLSL = `
+    float hash21(vec2 p) {
+      p = fract(p * vec2(123.34, 456.21));
+      p += dot(p, p + 45.32);
+      return fract(p.x * p.y);
+    }
+    float vnoise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      float a = hash21(i);
+      float b = hash21(i + vec2(1.0, 0.0));
+      float c = hash21(i + vec2(0.0, 1.0));
+      float d = hash21(i + vec2(1.0, 1.0));
+      return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    }
+    float fbm(vec2 p) {
+      float v = 0.0;
+      float amp = 0.5;
+      mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
+      for (int i = 0; i < 4; i++) {
+        v += amp * vnoise(p);
+        p = rot * p * 2.05;
+        amp *= 0.5;
+      }
+      return v;
+    }
+  `;
+
+  function createSmokeLayer(size, zOffset, speedMul, radiusMin, radiusMax, alphaScale) {
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uColor: { value: stateParams.currentColor },
+        uOpacity: { value: 1.0 },
+        uRadiusMin: { value: radiusMin },
+        uRadiusMax: { value: radiusMax },
+        uAlphaScale: { value: alphaScale },
+        uSpeedMul: { value: speedMul },
+      },
+      vertexShader: `varying vec2 vUv; void main() { vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        uniform float uRadiusMin;
+        uniform float uRadiusMax;
+        uniform float uAlphaScale;
+        uniform float uSpeedMul;
+        varying vec2 vUv;
+        ${noiseGLSL}
+        void main() {
+          float r = length(vUv);
+          if (r > uRadiusMax) discard;
+          float ang = atan(vUv.y, vUv.x);
+
+          // Spiral swirl coordinates around the sphere
+          float swirl = ang + r * 2.6 - uTime * 0.35 * uSpeedMul;
+          vec2 p1 = vec2(cos(swirl) * r * 2.2, sin(swirl) * r * 2.2) + vec2(uTime * 0.14 * uSpeedMul, -uTime * 0.10 * uSpeedMul);
+          vec2 p2 = vec2(cos(swirl * 1.4 - 0.8) * r * 3.0, sin(swirl * 1.4 - 0.8) * r * 3.0) - vec2(uTime * 0.11 * uSpeedMul, uTime * 0.13 * uSpeedMul);
+
+          float n1 = fbm(p1);
+          float n2 = fbm(p2);
+          float mist = smoothstep(0.32, 0.82, n1 * 0.65 + n2 * 0.45);
+          float brightWisp = pow(smoothstep(0.55, 0.92, n1 * n2 * 1.8), 2.0);
+
+          float innerMask = smoothstep(uRadiusMin, uRadiusMin + 0.22, r);
+          float outerMask = smoothstep(uRadiusMax, uRadiusMax - 0.34, r);
+          float mask = innerMask * outerMask;
+
+          vec3 ice = vec3(0.75, 0.94, 1.0);
+          vec3 col = mix(uColor * 0.72, ice, brightWisp * 0.65);
+          float alpha = (mist * 0.24 + brightWisp * 0.26) * mask * uAlphaScale * uOpacity;
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.48));
+        }
+      `,
+    });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+    mesh.position.z = zOffset;
+    return { mesh, mat };
+  }
+
+  const smokeBack = createSmokeLayer(6.2, -0.45, 0.85, 0.32, 0.96, 0.85);
+  const smokeFront = createSmokeLayer(5.6, 0.38, -1.15, 0.44, 0.92, 0.72);
+  root.add(smokeBack.mesh);
+  root.add(smokeFront.mesh);
+
+  // Flowing Swirling Smoke Particles + Bright Energy Trails inside Smoke
+  const smokePartCount = 150;
+  const smokePartPos = new Float32Array(smokePartCount * 3);
+  const smokePartAlpha = new Float32Array(smokePartCount);
+  const smokePartMeta = [];
+  for (let i = 0; i < smokePartCount; i++) {
+    smokePartMeta.push({
+      angle: Math.random() * Math.PI * 2,
+      radius: sphereR * (0.98 + Math.random() * 0.55),
+      yOffset: (Math.random() - 0.5) * 2.2,
+      speed: (0.22 + Math.random() * 0.32) * (i % 2 === 0 ? 1 : -1),
+      rise: 0.14 + Math.random() * 0.22,
+      phase: Math.random() * 6.283,
+      bright: i % 9 === 0 ? 1.0 : 0.45,
+    });
+  }
+  const smokePartGeo = new THREE.BufferGeometry();
+  smokePartGeo.setAttribute("position", new THREE.BufferAttribute(smokePartPos, 3));
+  smokePartGeo.setAttribute("aAlpha", new THREE.BufferAttribute(smokePartAlpha, 1));
+  const smokePartMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uColor: { value: stateParams.currentColor }, uOpacity: { value: 1.0 } },
+    vertexShader: `
+      attribute float aAlpha;
+      varying float vAlpha;
+      void main() {
+        vAlpha = aAlpha;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = (18.0 + 16.0 * aAlpha) * (4.2 / -mv.z);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying float vAlpha;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        if (d > 0.5) discard;
+        float soft = exp(-d * d * 14.0);
+        gl_FragColor = vec4(mix(uColor, vec3(0.82, 0.96, 1.0), soft * 0.4), soft * vAlpha * 0.34 * uOpacity);
+      }
+    `,
+  });
+  const smokeParticles = new THREE.Points(smokePartGeo, smokePartMat);
+  root.add(smokeParticles);
+
+  // ── 2. Core Sphere + Scanning Bands + Atmospheric Halo ──
+  const coreShaderMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: stateParams.currentColor },
+      uGlow: { value: 1.0 },
+    },
+    vertexShader: `
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      varying vec3 vLocalPos;
+      void main() {
+        vLocalPos = position;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uGlow;
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      varying vec3 vLocalPos;
+      void main() {
+        float ndotv = clamp(dot(vNormal, vViewDir), 0.0, 1.0);
+        float fresnel = pow(1.0 - ndotv, 2.7);
+        float rimSharp = pow(1.0 - ndotv, 6.0);
+        float breathe = 0.90 + 0.10 * sin(uTime * 1.4);
+
+        float scanLat = smoothstep(0.92, 1.0, sin(vLocalPos.y * 4.5 - uTime * 1.7));
+        float scanLon = smoothstep(0.94, 1.0, sin(atan(vLocalPos.z, vLocalPos.x) * 3.0 + uTime * 0.9));
+        float centerCalm = smoothstep(0.85, 0.25, ndotv);
+        float scanWave = (scanLat * 0.18 + scanLon * 0.10) * (0.3 + 0.7 * fresnel) * centerCalm;
+
+        vec3 deepNavy = vec3(0.012, 0.042, 0.11);
+        vec3 iceBlue = vec3(0.76, 0.93, 1.0);
+        vec3 col = mix(deepNavy, uColor, fresnel * 0.85)
+                 + mix(uColor, iceBlue, 0.4) * (rimSharp * 0.95 + scanWave);
+        float alpha = (0.42 + fresnel * 0.54 + rimSharp * 0.35 + scanWave * 0.45) * breathe * uGlow;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94));
+      }
+    `,
+  });
+  const coreMesh = new THREE.Mesh(new THREE.SphereGeometry(sphereR, 64, 64), coreShaderMat);
+  root.add(coreMesh);
+
+  const haloMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.BackSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: stateParams.currentColor },
+      uGlow: { value: 1.0 },
+    },
+    vertexShader: `
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      void main() {
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uGlow;
+      varying vec3 vNormal;
+      varying vec3 vViewDir;
+      void main() {
+        float rim = pow(clamp(1.0 - abs(dot(vNormal, vViewDir)), 0.0, 1.0), 2.4);
+        float breathe = 0.88 + 0.12 * sin(uTime * 1.4);
+        gl_FragColor = vec4(uColor * 0.72, rim * 0.34 * breathe * uGlow);
+      }
+    `,
+  });
+  const haloMesh = new THREE.Mesh(new THREE.SphereGeometry(sphereR * 1.15, 48, 48), haloMat);
+  root.add(haloMesh);
+
+  // Geodesic Cyan Wireframe (Counter-Rotating)
+  const wireMat = new THREE.LineBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.15,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const wireframeShell = new THREE.LineSegments(
+    new THREE.WireframeGeometry(new THREE.IcosahedronGeometry(sphereR * 1.012, 3)),
+    wireMat
+  );
+  root.add(wireframeShell);
+
+  // ── 3. Neural Network Layers + Data Signals ──
+  function fibonacciPoints(count, r, jitter = 0.0) {
+    const pts = [];
+    const golden = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < count; i++) {
+      const y = 1 - (i / (count - 1)) * 2;
+      const rad = Math.sqrt(Math.max(0, 1 - y * y));
+      const theta = golden * i;
+      const rr = r * (1 + (Math.sin(i * 12.9898) * 0.5) * jitter);
+      pts.push(new THREE.Vector3(Math.cos(theta) * rad * rr, y * rr, Math.sin(theta) * rad * rr));
+    }
+    return pts;
+  }
+
+  function buildNetworkLayer(nodeCount, radius, maxDist, maxEdgesPerNode) {
+    const group = new THREE.Group();
+    const pts = fibonacciPoints(nodeCount, radius, 0.03);
+    const edgePositions = [];
+    const edgeSeeds = [];
+    const edgeT = [];
+    const edgePairs = [];
+
+    for (let i = 0; i < pts.length; i++) {
+      let edges = 0;
+      for (let j = i + 1; j < pts.length; j++) {
+        const d = pts[i].distanceTo(pts[j]);
+        if (d < maxDist) {
+          edgePositions.push(pts[i].x, pts[i].y, pts[i].z, pts[j].x, pts[j].y, pts[j].z);
+          const seed = (i * 0.37 + j * 0.19) % 6.283;
+          edgeSeeds.push(seed, seed);
+          edgeT.push(0.0, 1.0);
+          edgePairs.push([pts[i], pts[j]]);
+          edges++;
+          if (edges >= maxEdgesPerNode) break;
+        }
+      }
+    }
+
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute("position", new THREE.Float32BufferAttribute(edgePositions, 3));
+    lineGeo.setAttribute("aSeed", new THREE.Float32BufferAttribute(edgeSeeds, 1));
+    lineGeo.setAttribute("aEdgeT", new THREE.Float32BufferAttribute(edgeT, 1));
+    const lineMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uColor: { value: stateParams.currentColor },
+        uGlow: { value: 1.0 },
+      },
+      vertexShader: `
+        attribute float aSeed;
+        attribute float aEdgeT;
+        varying float vSeed;
+        varying float vEdgeT;
+        varying float vDepth;
+        void main() {
+          vSeed = aSeed;
+          vEdgeT = aEdgeT;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vDepth = clamp((-mv.z - 3.2) / 3.8, 0.2, 1.0);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColor;
+        uniform float uGlow;
+        varying float vSeed;
+        varying float vEdgeT;
+        varying float vDepth;
+        void main() {
+          float shimmer = 0.55 + 0.45 * sin(uTime * 1.8 + vSeed * 3.0);
+          float dataSignal = pow(0.5 + 0.5 * sin((vEdgeT - uTime * 0.65 + vSeed) * 6.283), 6.0);
+          float alpha = (0.15 + 0.14 * shimmer + 0.24 * dataSignal) * (1.25 - vDepth * 0.55) * uGlow;
+          vec3 col = mix(uColor, vec3(0.86, 0.98, 1.0), dataSignal * 0.48);
+          gl_FragColor = vec4(col, clamp(alpha, 0.04, 0.55));
+        }
+      `,
+    });
+    group.add(new THREE.LineSegments(lineGeo, lineMat));
+
+    const nodePos = new Float32Array(pts.length * 3);
+    const nodePhase = new Float32Array(pts.length);
+    const nodeSize = new Float32Array(pts.length);
+    for (let i = 0; i < pts.length; i++) {
+      nodePos[i * 3] = pts[i].x;
+      nodePos[i * 3 + 1] = pts[i].y;
+      nodePos[i * 3 + 2] = pts[i].z;
+      nodePhase[i] = (i * 1.618033) % 6.283;
+      nodeSize[i] = (i % 7 === 0) ? 17.5 : (i % 3 === 0 ? 11.5 : 7.5);
+    }
+    const nodeGeo = new THREE.BufferGeometry();
+    nodeGeo.setAttribute("position", new THREE.BufferAttribute(nodePos, 3));
+    nodeGeo.setAttribute("aPhase", new THREE.BufferAttribute(nodePhase, 1));
+    nodeGeo.setAttribute("aSize", new THREE.BufferAttribute(nodeSize, 1));
+    const nodeMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uColor: { value: stateParams.currentColor },
+        uGlow: { value: 1.0 },
+      },
+      vertexShader: `
+        attribute float aPhase;
+        attribute float aSize;
+        varying float vPhase;
+        void main() {
+          vPhase = aPhase;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = aSize * (4.2 / -mv.z);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uColor;
+        uniform float uGlow;
+        varying float vPhase;
+        void main() {
+          vec2 c = gl_PointCoord - 0.5;
+          float d = length(c);
+          if (d > 0.5) discard;
+          float core = smoothstep(0.5, 0.05, d);
+          float hot = smoothstep(0.18, 0.0, d);
+          float pulse = 0.62 + 0.38 * sin(uTime * 2.1 + vPhase * 2.5);
+          vec3 col = mix(uColor, vec3(0.92, 0.98, 1.0), hot);
+          gl_FragColor = vec4(col, core * 0.88 * pulse * uGlow);
+        }
+      `,
+    });
+    group.add(new THREE.Points(nodeGeo, nodeMat));
+    return { group, lineMat, nodeMat, edgePairs };
+  }
+
+  const outerNet = buildNetworkLayer(220, sphereR * 1.005, 0.49, 4);
+  const innerNet = buildNetworkLayer(100, sphereR * 0.72, 0.58, 3);
+  root.add(outerNet.group);
+  root.add(innerNet.group);
+
+  // Travelling node-to-node pulses
+  const pulseCount = 40;
+  const pulseEdges = [];
+  for (let i = 0; i < pulseCount; i++) {
+    const idx = Math.floor((i * 17) % Math.max(1, outerNet.edgePairs.length));
+    pulseEdges.push({
+      pair: outerNet.edgePairs[idx] || [new THREE.Vector3(0, sphereR, 0), new THREE.Vector3(sphereR, 0, 0)],
+      t: i / pulseCount,
+      speed: 0.35 + (i % 5) * 0.11,
+    });
+  }
+  const pulseGeo = new THREE.BufferGeometry();
+  const pulseArr = new Float32Array(pulseCount * 3);
+  pulseGeo.setAttribute("position", new THREE.BufferAttribute(pulseArr, 3));
+  const pulseMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uColor: { value: stateParams.currentColor }, uGlow: { value: 1.0 } },
+    vertexShader: `
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = 12.0 * (4.2 / -mv.z);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uGlow;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        if (d > 0.5) discard;
+        float a = smoothstep(0.5, 0.0, d);
+        gl_FragColor = vec4(mix(uColor, vec3(1.0), a * 0.65), a * 0.92 * uGlow);
+      }
+    `,
+  });
+  outerNet.group.add(new THREE.Points(pulseGeo, pulseMat));
+
+  // ── 4. Orbital Energy Rings + Particles & Trails ──
+  const orbitConfigs = [
+    { rx: 2.52, ry: 0.74, tiltX: 0.28, tiltZ: 0.26, speed: 0.24, count: 3 },
+    { rx: 2.40, ry: 0.70, tiltX: -0.24, tiltZ: -0.32, speed: -0.20, count: 3 },
+    { rx: 2.30, ry: 0.62, tiltX: 0.18, tiltZ: 1.32, speed: 0.22, count: 2 },
+    { rx: 2.20, ry: 0.68, tiltX: 0.72, tiltZ: -0.84, speed: -0.19, count: 2 },
+  ];
+  const orbitSystems = [];
+
+  orbitConfigs.forEach((cfg, idx) => {
+    const orbitGroup = new THREE.Group();
+    orbitGroup.rotation.x = cfg.tiltX;
+    orbitGroup.rotation.z = cfg.tiltZ;
+
+    const segs = 128;
+    const pts = [];
+    for (let i = 0; i <= segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      pts.push(new THREE.Vector3(Math.cos(a) * cfg.rx, 0, Math.sin(a) * cfg.ry));
+    }
+    const curveGeo = new THREE.BufferGeometry().setFromPoints(pts);
+    const curveMat = new THREE.LineBasicMaterial({
+      color: 0x5cc8ff,
+      transparent: true,
+      opacity: 0.38,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    orbitGroup.add(new THREE.Line(curveGeo, curveMat));
+
+    const totalPts = cfg.count * 5;
+    const pPos = new Float32Array(totalPts * 3);
+    const pAlpha = new Float32Array(totalPts);
+    const pGeo = new THREE.BufferGeometry();
+    pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
+    pGeo.setAttribute("aAlpha", new THREE.BufferAttribute(pAlpha, 1));
+    const pMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      uniforms: { uColor: { value: stateParams.currentColor }, uGlow: { value: 1.0 } },
+      vertexShader: `
+        attribute float aAlpha;
+        varying float vAlpha;
+        void main() {
+          vAlpha = aAlpha;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = (8.5 + 11.5 * aAlpha) * (4.2 / -mv.z);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uGlow;
+        varying float vAlpha;
+        void main() {
+          float d = length(gl_PointCoord - 0.5);
+          if (d > 0.5) discard;
+          float core = smoothstep(0.5, 0.04, d);
+          vec3 col = mix(uColor, vec3(0.95, 0.99, 1.0), core * 0.72);
+          gl_FragColor = vec4(col, core * vAlpha * uGlow);
+        }
+      `,
+    });
+    orbitGroup.add(new THREE.Points(pGeo, pMat));
+    root.add(orbitGroup);
+
+    orbitSystems.push({ cfg, orbitGroup, curveMat, pGeo, pMat, phaseOffset: idx * 1.4 });
+  });
+
+  // ── 5. Expanding Power-Up / Energy Shockwave Ring ──
+  const waveMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uColor: { value: stateParams.currentColor },
+      uAlpha: { value: 0.0 },
+    },
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uAlpha;
+      varying vec2 vUv;
+      void main() {
+        float r = length(vUv);
+        float ring = smoothstep(0.08, 0.0, abs(r - 0.85));
+        gl_FragColor = vec4(uColor, ring * uAlpha);
+      }
+    `,
+  });
+  const shockwaveMesh = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 5.5), waveMat);
+  root.add(shockwaveMesh);
+
+  // ── 6. Bottom Holographic Platform + Vertical Energy Beam ──
+  const platformGroup = new THREE.Group();
+  platformGroup.position.set(0, -2.06, 0);
+  root.add(platformGroup);
+
+  const platformShaderMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: stateParams.currentColor },
+      uGlow: { value: 1.0 },
+    },
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uGlow;
+      varying vec2 vUv;
+      float ring(float r, float radius, float width) {
+        return smoothstep(width, 0.0, abs(r - radius));
+      }
+      void main() {
+        float r = length(vUv);
+        if (r > 1.0) discard;
+        float ang = atan(vUv.y, vUv.x);
+
+        float coreGlow = exp(-r * 6.5) * 0.95;
+        float r1 = ring(r, 0.22, 0.014);
+        float r2 = ring(r, 0.36, 0.012);
+        float r3 = ring(r, 0.52, 0.016) * (0.45 + 0.55 * step(0.0, sin(ang * 4.0 + uTime * 0.9)));
+        float r4 = ring(r, 0.68, 0.018) * (0.35 + 0.65 * step(-0.2, sin(ang * 3.0 - uTime * 0.7)));
+        float r5 = ring(r, 0.84, 0.010) * (0.5 + 0.5 * sin(ang * 48.0 + uTime * 1.2));
+
+        float waveR = fract(uTime * 0.28);
+        float wave = ring(r, waveR, 0.045) * (1.0 - waveR) * 0.55;
+
+        float intensity = coreGlow + r1 * 0.85 + r2 * 0.75 + r3 * 0.85 + r4 * 0.8 + r5 * 0.55 + wave;
+        float edgeFade = smoothstep(1.0, 0.72, r);
+        vec3 col = mix(uColor, vec3(0.88, 0.97, 1.0), coreGlow * 0.75);
+        gl_FragColor = vec4(col, clamp(intensity * edgeFade * 0.78 * uGlow, 0.0, 0.92));
+      }
+    `,
+  });
+  const platformPlane = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 4.6), platformShaderMat);
+  platformPlane.rotation.x = -Math.PI / 2;
+  platformGroup.add(platformPlane);
+
+  const beamMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: stateParams.currentColor },
+      uGlow: { value: 1.0 },
+    },
+    vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uGlow;
+      varying vec2 vUv;
+      void main() {
+        float horiz = sin(vUv.x * 3.14159);
+        float vert = (1.0 - vUv.y) * smoothstep(0.0, 0.15, vUv.y);
+        float shimmer = 0.75 + 0.25 * sin(vUv.y * 12.0 - uTime * 2.8);
+        gl_FragColor = vec4(uColor, horiz * vert * shimmer * 0.34 * uGlow);
+      }
+    `,
+  });
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 0.95, 24, 1, true), beamMat);
+  beam.position.set(0, -1.62, 0);
+  root.add(beam);
+
+  // ── Resize Handling ──
+  window.addEventListener("resize", () => {
+    const s = getSize();
+    const curDpr = lowEffectsMode ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.75);
+    camera.aspect = s.w / s.h;
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(curDpr);
+    renderer.setSize(s.w, s.h);
+    sceneRT.setSize(Math.floor(s.w * curDpr), Math.floor(s.h * curDpr));
+    const bw = Math.max(1, Math.floor(s.w * 0.5));
+    const bh = Math.max(1, Math.floor(s.h * 0.5));
+    bloomRT.setSize(bw, bh);
+    blurMat.uniforms.uTexel.value.set(1 / bw, 1 / bh);
+  });
+
+  // ── Animation Loop ──
+  const clock = new THREE.Clock();
+  let elapsed = 0;
+  let smokeElapsed = 0;
+  let lowFpsAccum = 0;
+
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.05);
+
+    if (!lowEffectsMode && dt > 0.032) {
+      lowFpsAccum += dt;
+      if (lowFpsAccum > 2.5) {
+        window.setLowEffectsMode(true);
+      }
+    } else {
+      lowFpsAccum = Math.max(0, lowFpsAccum - dt * 0.5);
+    }
+
+    // Power-up activation timeline (runs once on start, then stays 1.0 forever)
+    let sphereScale = 1.0;
+    let netFade = 1.0;
+    let smokeFade = 1.0;
+    if (!startupDone) {
+      startupTime += dt;
+      sphereScale = 0.18 + 0.82 * easeOutCubic((startupTime - 0.15) / 1.15);
+      netFade = easeOutCubic((startupTime - 0.85) / 1.0);
+      smokeFade = easeOutCubic((startupTime - 1.15) / 1.1);
+
+      if (startupTime > 1.35) {
+        brandOverlay.style.opacity = "1";
+      }
+
+      // Expanding power-up shockwave ring (2.1s -> 3.1s)
+      const swT = clamp01((startupTime - 2.1) / 1.0);
+      if (swT > 0 && swT < 1) {
+        shockwaveMesh.scale.setScalar(0.35 + swT * 1.15);
+        waveMat.uniforms.uAlpha.value = (1.0 - swT) * 0.55;
+      } else {
+        waveMat.uniforms.uAlpha.value = 0.0;
+      }
+
+      if (startupTime >= 3.2) {
+        startupDone = true;
+        waveMat.uniforms.uAlpha.value = 0.0;
+      }
+    }
+
+    stateParams.currentSpeed += (stateParams.targetSpeed - stateParams.currentSpeed) * Math.min(1, dt * 3.5);
+    stateParams.currentSmokeSpeed += (stateParams.targetSmokeSpeed - stateParams.currentSmokeSpeed) * Math.min(1, dt * 3.0);
+    stateParams.currentGlow += (stateParams.targetGlow - stateParams.currentGlow) * Math.min(1, dt * 3.5);
+    stateParams.currentNetBright += (stateParams.targetNetBright - stateParams.currentNetBright) * Math.min(1, dt * 3.5);
+    stateParams.currentColor.lerp(stateParams.targetColor, Math.min(1, dt * 3.5));
+
+    const audioBoost = 1.0 + stateParams.audioLevel * 0.25;
+    elapsed += dt * stateParams.currentSpeed;
+    smokeElapsed += dt * (stateParams.currentSmokeSpeed + stateParams.audioLevel * 0.45);
+    const glow = stateParams.currentGlow * audioBoost;
+
+    // Update smoke shaders & particles
+    smokeBack.mat.uniforms.uTime.value = smokeElapsed;
+    smokeBack.mat.uniforms.uOpacity.value = smokeFade * glow;
+    smokeFront.mat.uniforms.uTime.value = smokeElapsed;
+    smokeFront.mat.uniforms.uOpacity.value = smokeFade * glow;
+    smokePartMat.uniforms.uOpacity.value = smokeFade * glow;
+
+    const activeSmokeCount = lowEffectsMode ? Math.floor(smokePartCount * 0.5) : smokePartCount;
+    smokePartGeo.setDrawRange(0, activeSmokeCount);
+    const spAttr = smokePartGeo.getAttribute("position");
+    const saAttr = smokePartGeo.getAttribute("aAlpha");
+    for (let i = 0; i < activeSmokeCount; i++) {
+      const m = smokePartMeta[i];
+      m.angle += dt * m.speed * stateParams.currentSmokeSpeed;
+      m.yOffset += dt * m.rise * stateParams.currentSmokeSpeed;
+      if (m.yOffset > 1.35) m.yOffset = -1.35;
+      const radialCurve = m.radius * (1.0 + 0.08 * Math.sin(smokeElapsed * 0.7 + m.phase));
+      spAttr.setXYZ(i, Math.cos(m.angle) * radialCurve, m.yOffset, Math.sin(m.angle) * radialCurve);
+      const vertFade = 1.0 - Math.abs(m.yOffset / 1.35);
+      saAttr.setX(i, m.bright * vertFade);
+    }
+    spAttr.needsUpdate = true;
+    saAttr.needsUpdate = true;
+
+    // Update core & network uniforms
+    coreShaderMat.uniforms.uTime.value = elapsed;
+    coreShaderMat.uniforms.uGlow.value = glow * sphereScale;
+    haloMat.uniforms.uTime.value = elapsed;
+    haloMat.uniforms.uGlow.value = glow * sphereScale;
+    wireMat.color.copy(stateParams.currentColor);
+    wireMat.opacity = 0.15 * netFade;
+
+    outerNet.lineMat.uniforms.uTime.value = elapsed;
+    outerNet.lineMat.uniforms.uGlow.value = glow * stateParams.currentNetBright * netFade;
+    outerNet.nodeMat.uniforms.uTime.value = elapsed;
+    outerNet.nodeMat.uniforms.uGlow.value = glow * stateParams.currentNetBright * netFade;
+    innerNet.lineMat.uniforms.uTime.value = elapsed * 1.15;
+    innerNet.lineMat.uniforms.uGlow.value = glow * 0.72 * stateParams.currentNetBright * netFade;
+    innerNet.nodeMat.uniforms.uTime.value = elapsed * 1.15;
+    innerNet.nodeMat.uniforms.uGlow.value = glow * 0.72 * stateParams.currentNetBright * netFade;
+    pulseMat.uniforms.uGlow.value = glow * stateParams.currentNetBright * netFade;
+
+    platformShaderMat.uniforms.uTime.value = elapsed;
+    platformShaderMat.uniforms.uGlow.value = glow;
+    beamMat.uniforms.uTime.value = elapsed;
+    beamMat.uniforms.uGlow.value = glow;
+
+    // Rotations
+    wireframeShell.rotation.y -= dt * 0.065 * stateParams.currentSpeed;
+    outerNet.group.rotation.y += dt * 0.11 * stateParams.currentSpeed;
+    outerNet.group.rotation.x = Math.sin(elapsed * 0.15) * 0.06;
+    innerNet.group.rotation.y -= dt * 0.15 * stateParams.currentSpeed;
+    innerNet.group.rotation.z += dt * 0.05 * stateParams.currentSpeed;
+
+    const audioScale = sphereScale * (1.0 + stateParams.audioLevel * 0.05);
+    coreMesh.scale.setScalar(audioScale);
+    haloMesh.scale.setScalar(audioScale);
+    wireframeShell.scale.setScalar(audioScale);
+    outerNet.group.scale.setScalar(audioScale);
+    innerNet.group.scale.setScalar(audioScale);
+
+    // Travelling network pulses
+    const pAttr = pulseGeo.getAttribute("position");
+    for (let i = 0; i < pulseCount; i++) {
+      const pe = pulseEdges[i];
+      pe.t = (pe.t + dt * pe.speed * stateParams.currentSpeed) % 1.0;
+      const a = pe.pair[0];
+      const b = pe.pair[1];
+      pAttr.setXYZ(
+        i,
+        a.x + (b.x - a.x) * pe.t,
+        a.y + (b.y - a.y) * pe.t,
+        a.z + (b.z - a.z) * pe.t
+      );
+    }
+    pAttr.needsUpdate = true;
+
+    // Orbital rings activate sequentially during power-up, then run continuously
+    orbitSystems.forEach((sys, i) => {
+      const orbFade = startupDone ? 1.0 : easeOutCubic((startupTime - (1.45 + i * 0.25)) / 0.7);
+      sys.orbitGroup.rotation.y += dt * sys.cfg.speed * 0.25 * stateParams.currentSpeed;
+      sys.curveMat.color.copy(stateParams.currentColor);
+      sys.curveMat.opacity = 0.38 * orbFade;
+      sys.pMat.uniforms.uGlow.value = glow * orbFade;
+
+      const posAttr = sys.pGeo.getAttribute("position");
+      const alpAttr = sys.pGeo.getAttribute("aAlpha");
+      let ptr = 0;
+      for (let k = 0; k < sys.cfg.count; k++) {
+        const baseA = elapsed * sys.cfg.speed + sys.phaseOffset + (k * Math.PI * 2) / sys.cfg.count;
+        for (let tIdx = 0; tIdx < 5; tIdx++) {
+          const ang = baseA - Math.sign(sys.cfg.speed) * tIdx * 0.075;
+          posAttr.setXYZ(ptr, Math.cos(ang) * sys.cfg.rx, 0, Math.sin(ang) * sys.cfg.ry);
+          alpAttr.setX(ptr, 1.0 - tIdx * 0.20);
+          ptr++;
+        }
+      }
+      posAttr.needsUpdate = true;
+      alpAttr.needsUpdate = true;
+    });
+
+    if (lowEffectsMode) {
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+    } else {
+      renderer.setRenderTarget(sceneRT);
+      renderer.clear();
+      renderer.render(scene, camera);
+
+      postQuad.material = blurMat;
+      renderer.setRenderTarget(bloomRT);
+      renderer.clear();
+      renderer.render(postScene, postCam);
+
+      postQuad.material = compositeMat;
+      renderer.setRenderTarget(null);
+      renderer.clear();
+      renderer.render(postScene, postCam);
+    }
+  }
+
+  animate();
+})();
+</script>
+</body>
+</html>
