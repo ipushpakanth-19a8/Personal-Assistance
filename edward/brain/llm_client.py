@@ -48,9 +48,15 @@ class LLMClient:
     ) -> LLMResponse:
         provider = self._effective_provider()
         if provider == "anthropic":
-            return await self._call_anthropic(system_prompt, messages, tools)
+            try:
+                return await self._call_anthropic(system_prompt, messages, tools)
+            except Exception:
+                return self._local_fallback(messages)
         if provider == "openai":
-            return await self._call_openai(system_prompt, messages, tools)
+            try:
+                return await self._call_openai(system_prompt, messages, tools)
+            except Exception:
+                return self._local_fallback(messages)
         if provider == "ollama":
             try:
                 return await self._call_ollama(system_prompt, messages)
